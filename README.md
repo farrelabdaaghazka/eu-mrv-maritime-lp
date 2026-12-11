@@ -1,34 +1,57 @@
-# EU-MRV Maritime Emission Intensity & LP Coefficient Calibration
+# EU-MRV Maritime Emission Calibration & Multi-Commodity Fleet Optimization
 
-End-to-end data cleaning, exploratory analysis, and emission coefficient calibration pipeline built on **EU-MRV maritime reporting data (2021–2025)** to establish objective-function parameters ($c_i$) for **Linear Programming (LP)** fleet allocation modeling.
+End-to-end data sanitation, statistical diagnostics, ISO 14083 Tank-to-Wake emission factor calibration, and multi-commodity Linear Programming (HiGHS) built on five years of official EU THETIS-MRV maritime reporting data (2021–2025).
 
-## Overview & Domain Context
-Maritime freight operations exhibit substantial variation in fuel burn, cargo payload, voyage distance, and reporting anomalies across vessel segments. Using unweighted averages or naive trimming can distort fleet-level emission accounting. This project structures a repeatable pipeline that:
-- Consolidates multi-year EU-MRV datasets (`2021–2025`) with schema standardization and local CSV caching (`eu_mrv_maritime_2021_2025.csv`).
-- Reconstructs physical distance and transport work ($\text{ton}\cdot\text{nm}$) alongside emission intensity ($\text{g CO}_2/\text{ton}\cdot\text{nm}$).
-- Applies segment-level outlier handling (`groupby('ship_type')`) so high-intensity segments are not over-trimmed globally.
-- Compares candidate emission coefficients ($c_i$) across vessel segments and adopts the **Transport-Work Weighted Mean (`weighted_ci`)** in alignment with **ISO 14083** logistics emissions accounting principles.
+---
 
-## Vessel Segment Emission Coefficients (2021–2025)
-Summary of calibrated candidate coefficients across major cargo segments:
+## Overview & Regulatory Context
 
-| Ship Type | Vessels / Records | Arithmetic Mean | Median ($c_i$) | Transport-Work Weighted Mean (`weighted_ci`) |
-| :--- | :---: | :---: | :---: | :---: |
-| General cargo ship | 2,299 | 48.59 | 26.40 | **18.92** |
-| Container ship | 9,697 | 24.09 | 17.99 | **11.17** |
-| Chemical tanker | 6,825 | 21.56 | 16.08 | **6.89** |
-| Oil tanker | 9,041 | 12.69 | 8.32 | **6.37** |
-| Bulk carrier | 17,713 | 10.33 | 8.32 | **5.96** |
+With the full 100% phase-in of **EU ETS** obligations for covered maritime emissions in 2026—and the upcoming 2027 expansion of **EU-MRV** reporting to smaller general cargo vessels (400–5,000 GT)—carbon intensity has shifted from an annual ESG disclosure into a direct voyage operating liability.
 
-## Methodology & Key Takeaways
-- **Segment-Aware Cleaning:** Filtering and 99th-percentile trimming are computed per `ship_type` to respect structural differences between vessel categories.
-- **Distribution vs. Macro Accounting:** While **median** values capture typical per-report central tendency under heavy right-skewness, **Transport-Work Weighted Mean (`weighted_ci`)** better reflects macro cargo transport work ($\text{ton}\cdot\text{nm}$) and mitigates small-vessel size bias when setting LP objective coefficients ($\min Z = \sum c_i x_i$).
-- **LP Modeling Caveats:** Linear per-segment coefficients serve as a baseline formulation and should be paired with cargo-compatibility constraints, fleet capacity limits, and non-linear speed-fuel dynamics in downstream optimization.
+Benchmarking fleet performance using unweighted arithmetic averages across raw regulatory logs distorts operational reality due to short-sea partial loads and reporting rounding artifacts. This repository provides a reproducible CRISP-DM pipeline that:
+
+1. **Sanitizes & Validates Regulatory Logs:** Consolidates 70,498 raw EMSA records (2021–2025) down to **45,016 verified vessel reports** across five major cargo segments (>5,000 GT) with schema standardization and local CSV caching (`eu_mrv_maritime_2021_2025.csv`).
+2. **Enforces Physical Sanity Bounds:** Filters out non-operational reporting artifacts (`sea_time_hours >= 24` and `co2_intensity_g_ton_nm >= 0.5`) alongside segment-aware 98th-percentile (`P98`) upper-tail trimming per `ship_type`.
+3. **Tests Six Operational Hypotheses ($H_1$–$H_6$):** Evaluates fleet efficiency gaps, distribution skewness (`9.08`), fuel-to-$\text{CO}_2$ stoichiometry (`3.10 t CO₂/t fuel`, $R^2 = 0.9974$), operational IQR volatility, post-2023 IMO EEXI/CII regulatory impact (`-13.17%` weighted intensity reduction in container ships), and vessel scale decoupling (Spearman $\rho = 0.040$ for total fuel vs. intensity; $\rho = -0.245$ for fuel/nm vs. intensity).
+4. **Calibrates Post-2023 ISO 14083 Coefficients ($c_i$):** Computes Tank-to-Wake transport-work weighted emission factors ($\sum \text{CO}_2 / \sum \text{ton}\cdot\text{nm}$) across the post-IMO CII regime (2023–2025).
+5. **Solves Multi-Commodity Fleet Allocation (HiGHS LP):** Optimizes compatible cargo allocation under physical hull constraints, commodity segregation, and shallow-port service floors to quantify zero-CAPEX carbon and EU ETS compliance savings.
+
+---
+
+## Calibrated Emission Factors & Multi-Commodity Optimization (Post-2023 Baseline)
+
+Using post-IMO EEXI/CII (2023–2025) verified records calibrated via **ISO 14083 Tank-to-Wake transport-work weighting**, bulk carriers (`6.96 g CO₂/ton·nm`) and oil tankers (`7.21`) outperform general cargo vessels (`18.49`) by **2.66×**.
+
+### Vessel Segment Calibration & Optimization Summary (+15% Fleet Headroom)
+
+| Vessel Segment | Cargo Commodity Group | Post-2023 ISO 14083 $c_i$ ($\text{g CO}_2 / \text{ton}\cdot\text{nm}$) | Annualized Baseline Emissions ($\text{Mt CO}_2$) | Optimized Emissions ($\text{Mt CO}_2$) | Net Abatement ($\text{Mt CO}_2 / \text{yr}$) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Bulk carrier** | Dry Bulk | 6.96 | 33.43 | 34.48 | +1.05 |
+| **General cargo ship** | Dry Bulk *(35% short-sea floor)* | 18.49 | 6.66 | 2.33 | -4.33 |
+| **Container ship** | Unitized / Container *(isolated)* | 11.29 | 26.81 | 26.81 | 0.00 |
+| **Oil tanker** | Liquid Bulk | 7.21 | 11.88 | 12.97 | +1.08 |
+| **Chemical tanker** | Liquid Bulk | 15.20 | 6.79 | 5.70 | -1.09 |
+| **Total Fleet** | **All 5 Cargo Segments** | — | **85.57** | **82.28** | **-3.29 (-3.84%)** |
+
+### Key Financial & Shadow-Price Takeaways (€80 / ton EU ETS Pricing)
+* **Base Scenario (+15% Capacity Headroom):** Reallocating compatible dry bulk and liquid cargo cuts **3.29 million tons of $\text{CO}_2$/year (-3.84%)**, saving **€263.05 million annually** without new vessel CAPEX.
+* **Extended Headroom Scenario (+25% Capacity Headroom):** Expanding dual-certified liquid tanker capacity headroom reduces marginal liquid abatement costs by **52.6%** (from `15.20` down to `7.21 t CO₂/M ton·nm`) and unlocks **€379.62 million/year** in compliance savings.
+
+---
+
+## Methodology & Modeling Guardrails
+
+* **System Boundary Transparency:** Follows ISO 14083 transport-work weighting at the Transport Operation Category (TOC) level strictly within the **Tank-to-Wake (TtW)** operational boundary reported by EU-MRV.
+* **Multi-Commodity Physical Segregation:** Dry bulk (`Bulk carrier` $\leftrightarrow$ `General cargo ship`), liquid bulk (`Oil tanker` $\leftrightarrow$ `Chemical tanker`), and unitized freight (`Container ship`) are strictly separated so the solver cannot execute physically impossible cargo swaps.
+* **Shallow-Port Commercial Floor:** Enforces a minimum **35% operational workload floor** for general cargo vessels to preserve service coverage across shallow coastal and feeder ports inaccessible to deep-draft bulk carriers.
+
+---
 
 ## Repository Structure
-- `*.ipynb` — Data ingestion, validation, segment-wise cleaning, visual diagnostics, and LP coefficient calculation.
-- `.gitignore` — Excludes raw `.xlsx` spreadsheets, local environment artifacts, and temporary files.
 
-## Status & Next Steps
-- Completed multi-year data consolidation, cleaning pipeline, and baseline `weighted_ci` calibration.
-- Next steps: finalize remaining diagnostic visualizations ($H_3$–$H_6$) and formulate/solve the Linear Programming optimization model with explicit operational constraints.
+```text
+├── eu_mrv_maritime_2021_2025.csv   # Cleaned & validated 45,016 vessel-year dataset (cached)
+├── *.ipynb                         # Full CRISP-DM pipeline: ingestion, EDA (H1–H6), ISO 14083 calibration & HiGHS LP
+├── assets/                         # High-resolution (300 DPI) diagnostic & optimization charts
+├── README.md                       # Project documentation, methodology & results summary
+└── .gitignore                      # Excludes raw EMSA .xlsx files & local environment artifacts
